@@ -32,12 +32,14 @@ func getTables(file string, inverse bool, args *[]string, src *mysql.Database) (
 	checkTables(src, (*args)[2:], tables, &tableNames)
 
 	if inverse {
+		// The name is converted because a server with lower_case_table_names set
+		// refuses to compare an information_schema name with a query parameter.
 		var newTableNames []string
 		err = src.Select(&newTableNames, "select`table_name`"+
 			"from`information_schema`.`TABLES`"+
 			"where`table_schema`=database()"+
 			"and`table_type`='BASE TABLE'{{ if .Tables }}"+
-			"and`table_name`not in(@@Tables){{ end }}", 0, mysql.Params{
+			"and convert(`table_name`using utf8mb4)not in(@@Tables){{ end }}", 0, mysql.Params{
 			"Tables": tableNames,
 		})
 		if err != nil {

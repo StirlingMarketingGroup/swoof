@@ -9,6 +9,18 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: swoof
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pswoof"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -23,6 +35,8 @@ jobs:
 
       - name: Run tests
         run: go test -coverprofile=coverage.txt ./...
+        env:
+          SWOOF_TEST_MYSQL_DSN: root:swoof@tcp(127.0.0.1:3306)/
 
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v5

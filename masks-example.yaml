@@ -1,0 +1,9 @@
+# Mask file for swoof. For each table and column named here, the row select
+# reads the SQL expression in place of the column, so the real value never
+# leaves the source. Names must match the source exactly, letter case included.
+users:
+  Password: "if(`Password` is null, null, '')"
+orders:
+  Key: "unhex(sha2(concat('orders.Key', hex(`OrderID`)), 256))"
+companydetails:
+  Value: "if(`Name` regexp '(?i)(secret|secretkey|token|apikey|password)$', '', `Value`)"

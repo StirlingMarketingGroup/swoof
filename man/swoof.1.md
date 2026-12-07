@@ -36,9 +36,12 @@ connections file.
 Table arguments may be literal table names, glob-style patterns, or aliases
 defined in your aliases file.
 
-The connection and alias file formats are documented in **swoof**(5).
+The connection, alias, and mask file formats are documented in **swoof**(5).
 
 ## OPTIONS
+
+Flags go before the source. swoof stops when an argument after the source
+starts with `-`.
 
 `-a` *file*
 : Your aliases file (default `$XDG_CONFIG_HOME/swoof/aliases.yaml`).
@@ -96,6 +99,11 @@ importing (default 10000).
 `-w` *clause*
 : Optional WHERE clause used to filter rows from the source table, e.g.
 `-w "ID > 1000"`.
+
+`-mask` *file*
+: For each table and column the file names, swoof selects the file's SQL
+expression in place of the column, so the real value never leaves the source.
+There is no default path. The file format is documented in **swoof**(5).
 
 `-p` *prefix*
 : Prefix of the temp table used for initial creation before the swap and drop

@@ -14,14 +14,14 @@ import (
 var completionFlags = []string{
 	"-a", "-c", "-n", "-t", "-all", "-insert-ignore", "-dry-run", "-v",
 	"-funcs", "-views", "-procs", "-no-progress", "-version", "-skip-count",
-	"-r", "-w", "-p", "-refresh-completions", "-diff", "-d", "-missing", "-m", "-drifted",
+	"-r", "-w", "-mask", "-p", "-refresh-completions", "-diff", "-d", "-missing", "-m", "-drifted",
 	"-h", "-help",
 }
 
 // valueFlags are flags that consume the following token as their value, so it
 // must not be counted as a positional argument during completion.
 var valueFlags = map[string]bool{
-	"-a": true, "-c": true, "-t": true, "-r": true, "-w": true, "-p": true,
+	"-a": true, "-c": true, "-t": true, "-r": true, "-w": true, "-mask": true, "-p": true,
 }
 
 // runComplete is the hidden `swoof __complete` entry point. It receives the

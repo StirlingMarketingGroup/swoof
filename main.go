@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -99,6 +100,21 @@ var (
 		"Multiple destinations can be comma-separated:\n\n"+
 		"swoof [flags] production localhost,staging table1 table2 table3")
 )
+
+// maskFile is the -mask value, and nil when the flag is not given. A string
+// flag can't tell "not given" from "given empty", and it keeps the last of two
+// values. Either way a run would copy values its operator asked to mask.
+var maskFile *string
+
+func init() {
+	(*flag.FlagSet)(root.FlagSet).Func("mask", "your mask `file`: for each table and column it names, the row select reads the file's SQL expression in place of the column, so the real value never leaves the source", func(file string) error {
+		if maskFile != nil {
+			return stderrors.New("give one mask file")
+		}
+		maskFile = &file
+		return nil
+	})
+}
 
 var definerRegexp = regexp.MustCompile(`\sDEFINER\s*=\s*[^ ]+`)
 
@@ -341,6 +357,16 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Flag parsing stops at the source, so a flag typed after it is read as a
+	// table name, and -missing and -drifted read no table names at all. A
+	// -mask there would be dropped and the run would copy the real values.
+	for _, arg := range *args {
+		if strings.HasPrefix(arg, "-") {
+			slog.Error("flags go before the source", "argument", arg)
+			os.Exit(1)
+		}
+	}
+
 	diffMode := *diffLong || *diffShort
 	missingMode := *missingLong || *missingShort
 	driftedMode := *drifted
@@ -469,6 +495,17 @@ func main() {
 		}
 	}
 
+	// Checked before any destination is opened, so a bad mask file stops the
+	// run with nothing touched.
+	var masks columnMasks
+	if maskFile != nil {
+		setupStatus("checking mask file...")
+		masks, err = getColumnMasks(*maskFile, src)
+		if err != nil {
+			fatalSetup("failed to get column masks", "error", err, "maskFile", *maskFile)
+		}
+	}
+
 	// resolve and create all destination connections upfront so that
 	// each table's data is read from the source only once and fanned
 	// out to every destination in parallel
@@ -537,13 +574,21 @@ func main() {
 		var db *mysql.Database
 		var clipboardBuf *bytes.Buffer
 		if destIsPath {
-			name := strings.TrimPrefix(destDSN, "file:")
+			// Cleaned so a trailing slash can't put the staging directory
+			// inside the directory it replaces.
+			name := filepath.Clean(strings.TrimPrefix(destDSN, "file:"))
 
-			if _, err := os.Stat(name); err == nil {
+			// A dry run writes no file, so it has nothing to stage or swap in.
+			if _, err := os.Stat(name); err == nil && !*dryRun {
 				incompleteName := name + ".incomplete"
 				oldName := name + ".old"
 				finalName := name
 				name = incompleteName
+				// A run that was cut short leaves this directory behind, and the
+				// writer appends to the files it finds there.
+				if err := os.RemoveAll(incompleteName); err != nil {
+					fatalSetup("failed to remove incomplete directory", "error", err, "directory", incompleteName)
+				}
 				defer func() {
 					// if the "old" directory exists, we can remove it
 					if _, err := os.Stat(oldName); err == nil {
@@ -802,6 +847,7 @@ func main() {
 				rowStruct := dynamicstruct.NewStruct()
 				columnsQuotedBld := new(strings.Builder)
 				i := 0
+				masksApplied := 0
 
 				// Drain columns into the dynamic row struct. Cool mysql channel
 				// selecting keeps only one row in memory at a time.
@@ -814,6 +860,16 @@ func main() {
 
 					if i != 0 {
 						columnsQuotedBld.WriteByte(',')
+					}
+					mask, masked := masks[tableName][c.ColumnName]
+					if masked {
+						masksApplied++
+						// In parentheses so the file's text can only be one expression. The
+						// column's own name follows as the alias, which the struct tag and
+						// the insert read.
+						columnsQuotedBld.WriteByte('(')
+						columnsQuotedBld.WriteString(mask)
+						columnsQuotedBld.WriteByte(')')
 					}
 					columnsQuotedBld.WriteByte('`')
 					columnsQuotedBld.WriteString(c.ColumnName)
@@ -855,9 +911,14 @@ func main() {
 					case "float", "double":
 						v = new(float64)
 					case "decimal":
-						// mysql.Raw is passed directly into the query with no escaping;
-						// safe here because a decimal from mysql can't contain breaking characters.
-						v = new(mysql.Raw)
+						if masked {
+							// A mask expression can return any text, so its value is escaped as a string.
+							v = new(string)
+						} else {
+							// mysql.Raw is passed directly into the query with no escaping;
+							// safe here because a decimal from mysql can't contain breaking characters.
+							v = new(mysql.Raw)
+						}
 					case "timestamp", "date", "datetime":
 						v = new(string)
 					case "binary", "varbinary", "blob", "tinyblob", "mediumblob", "longblob":
@@ -891,6 +952,14 @@ func main() {
 					return struct{}{}, errors.Wrapf(err, "select columns for %q", tableName)
 				}
 
+				// The columns were read again here, after the mask file was
+				// checked. A mask whose column is gone would copy the real value
+				// under the column's new name, so the table stops before any
+				// destination DDL.
+				if masksApplied != len(masks[tableName]) {
+					return struct{}{}, backoff.Permanent(errors.Errorf("table %q now has %d of the %d columns the mask file names", tableName, masksApplied, len(masks[tableName])))
+				}
+
 				structType := reflect.Indirect(reflect.ValueOf(rowStruct.Build().New())).Type()
 				columnsQuoted := columnsQuotedBld.String()
 
@@ -906,7 +975,7 @@ func main() {
 						countQ += " where " + *whereClause + " "
 					}
 					if err := srcTable.SelectContext(ctx, &count, countQ, 0); err != nil {
-						return struct{}{}, errors.Wrapf(err, "count rows for %q", tableName)
+						return struct{}{}, errors.Wrapf(masks.redact(err), "count rows for %q", tableName)
 					}
 					state.SetTotal(count)
 				}
@@ -1049,7 +1118,7 @@ func main() {
 							q += " where " + *whereClause + " "
 						}
 						if err := srcTable.SelectContext(ctx, srcChRef.Interface(), q, 0); err != nil {
-							return errors.Wrapf(err, "select rows for %q", tableName)
+							return errors.Wrapf(masks.redact(err), "select rows for %q", tableName)
 						}
 						return nil
 					})
