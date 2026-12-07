@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -115,21 +116,32 @@ func TestIntegrationMasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	connections, err := yaml.Marshal(map[string]connection{
-		"src":  {User: cfg.User, Pass: cfg.Passwd, Host: cfg.Addr, Schema: srcSchema},
-		"dst":  {User: cfg.User, Pass: cfg.Passwd, Host: cfg.Addr, Schema: dstSchema},
-		"dst2": {User: cfg.User, Pass: cfg.Passwd, Host: cfg.Addr, Schema: dst2Schema},
+	// conn returns a connection for schema. A mask path, when set, is the
+	// entry's mask file.
+	conn := func(schema, mask string) connection {
+		return connection{User: cfg.User, Pass: cfg.Passwd, Host: cfg.Addr, Schema: schema, Mask: mask}
+	}
+	// writeConnections writes a connections file in dir.
+	writeConnections := func(t *testing.T, dir string, conns map[string]connection) string {
+		t.Helper()
+		body, err := yaml.Marshal(conns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "connections.yaml")
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	connectionsFile := writeConnections(t, t.TempDir(), map[string]connection{
+		"src":  conn(srcSchema, ""),
+		"dst":  conn(dstSchema, ""),
+		"dst2": conn(dst2Schema, ""),
 		// With no sql_mode, MySQL stores the leading number of a text value in a
 		// decimal column instead of refusing the row.
 		"dst_loose": {User: cfg.User, Pass: cfg.Passwd, Host: cfg.Addr, Schema: dstSchema, Params: map[string]string{"sql_mode": "''"}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	connectionsFile := filepath.Join(t.TempDir(), "connections.yaml")
-	if err := os.WriteFile(connectionsFile, connections, 0o600); err != nil {
-		t.Fatal(err)
-	}
 
 	// The command's home is an empty directory, so it reads no real aliases
 	// file and writes no table cache into the real one.
@@ -570,6 +582,159 @@ func TestIntegrationMasks(t *testing.T) {
 					t.Fatalf("dst has %d tables", n)
 				}
 			})
+		}
+	})
+
+	t.Run("a source connection names the mask file", func(t *testing.T) {
+		reset(t, dstSchema)
+		file := writeConnections(t, t.TempDir(), map[string]connection{
+			"src": conn(srcSchema, good),
+			"dst": conn(dstSchema, ""),
+		})
+		swoof(t, "-c", file, "src", "dst", "users", "orders", "CompanyDetails", "untouched")
+		checkMaskedCopy(t, dstSchema)
+	})
+
+	t.Run("the flag replaces the connection's file", func(t *testing.T) {
+		reset(t, dstSchema)
+		passwordOnly := writeMask(t, "users:\n  Password: \"''\"\n")
+		balanceOnly := writeMask(t, "users:\n  Balance: \"0\"\n")
+		file := writeConnections(t, t.TempDir(), map[string]connection{
+			"src": conn(srcSchema, passwordOnly),
+			"dst": conn(dstSchema, ""),
+		})
+		swoof(t, "-c", file, "-mask", balanceOnly, "src", "dst", "users")
+		want := [][]string{
+			{"1", "a@example.com", "hash1", "0.00", "a@example.com!"},
+			{"2", "b@example.com", "NULL", "0.00", "b@example.com!"},
+			{"3", "c@example.com", "hash3", "0.00", "c@example.com!"},
+		}
+		if got := users(t, dstSchema); !reflect.DeepEqual(got, want) {
+			t.Fatalf("dst.users = %v\nwant %v", got, want)
+		}
+	})
+
+	t.Run("a connection mask file that does not exist", func(t *testing.T) {
+		reset(t, dstSchema)
+		missing := filepath.Join(t.TempDir(), "missing.yaml")
+		file := writeConnections(t, t.TempDir(), map[string]connection{
+			"src": conn(srcSchema, missing),
+			"dst": conn(dstSchema, ""),
+		})
+		out := swoofFail(t, "-c", file, "src", "dst", "users")
+		if !strings.Contains(out, "no such file") {
+			t.Errorf("output missing %q\n%s", "no such file", out)
+		}
+		if n := tableCount(t, dstSchema); n != 0 {
+			t.Fatalf("dst has %d tables", n)
+		}
+
+		swoof(t, "-c", file, "-mask", good, "src", "dst", "users")
+		if got := users(t, dstSchema); !reflect.DeepEqual(got, maskedUsers) {
+			t.Fatalf("dst.users = %v\nwant %v", got, maskedUsers)
+		}
+	})
+
+	t.Run("a relative path is read from the connections file's folder", func(t *testing.T) {
+		reset(t, dstSchema)
+		connDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(connDir, "masks.yaml"), []byte(goodMask), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		file := writeConnections(t, connDir, map[string]connection{
+			"src": conn(srcSchema, "masks.yaml"),
+			"dst": conn(dstSchema, ""),
+		})
+		// The command's own folder has no masks.yaml, so a path read from
+		// there would miss the file.
+		cmd := command("-c", file, "src", "dst", "users")
+		cmd.Dir = t.TempDir()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("swoof: %v\n%s", err, out)
+		}
+		if got := users(t, dstSchema); !reflect.DeepEqual(got, maskedUsers) {
+			t.Fatalf("dst.users = %v\nwant %v", got, maskedUsers)
+		}
+	})
+
+	t.Run("a home path is read from the home folder", func(t *testing.T) {
+		reset(t, dstSchema)
+		homeDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(homeDir, "masks.yaml"), []byte(goodMask), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		file := writeConnections(t, t.TempDir(), map[string]connection{
+			"src": conn(srcSchema, "~/masks.yaml"),
+			"dst": conn(dstSchema, ""),
+		})
+		cmd := command("-c", file, "src", "dst", "users")
+		cmd.Env = append(cmd.Env, "HOME="+homeDir, "USERPROFILE="+homeDir)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("swoof: %v\n%s", err, out)
+		}
+		if got := users(t, dstSchema); !reflect.DeepEqual(got, maskedUsers) {
+			t.Fatalf("dst.users = %v\nwant %v", got, maskedUsers)
+		}
+	})
+
+	t.Run("a mask on the destination changes nothing", func(t *testing.T) {
+		reset(t, dstSchema)
+		missing := filepath.Join(t.TempDir(), "missing.yaml")
+		file := writeConnections(t, t.TempDir(), map[string]connection{
+			"src": conn(srcSchema, ""),
+			"dst": conn(dstSchema, missing),
+		})
+		swoof(t, "-c", file, "src", "dst", "users")
+		if got := users(t, dstSchema); !reflect.DeepEqual(got, sourceUsers) {
+			t.Fatalf("dst.users = %v\nsource = %v", got, sourceUsers)
+		}
+	})
+
+	t.Run("a connections file that would drop a mask stops the run", func(t *testing.T) {
+		reset(t, dstSchema)
+		for _, tc := range []struct {
+			name     string
+			body     string
+			contains string
+		}{
+			// The key is masks, not mask. Read loosely, the entry would have no mask file.
+			{name: "mistyped key", body: "src:\n  schema: " + srcSchema + "\n  masks: " + good + "\n", contains: "masks"},
+			{name: "second document", body: "src:\n  schema: " + srcSchema + "\n---\nsrc:\n  schema: " + srcSchema + "\n  mask: " + good + "\n", contains: "more than one YAML document"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				file := filepath.Join(t.TempDir(), "connections.yaml")
+				if err := os.WriteFile(file, []byte(tc.body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				out := swoofFail(t, "-c", file, "src", "dst", "users")
+				for _, want := range []string{"failed to read the connections file", tc.contains} {
+					if !strings.Contains(out, want) {
+						t.Errorf("output missing %q\n%s", want, out)
+					}
+				}
+				if n := tableCount(t, dstSchema); n != 0 {
+					t.Fatalf("dst has %d tables", n)
+				}
+			})
+		}
+	})
+
+	t.Run("the output names the mask file", func(t *testing.T) {
+		reset(t, dstSchema)
+		file := writeConnections(t, t.TempDir(), map[string]connection{
+			"src": conn(srcSchema, good),
+			"dst": conn(dstSchema, ""),
+		})
+		out := swoof(t, "-c", file, "src", "dst", "users")
+		want := fmt.Sprintf("checking mask file %q...", good)
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q\n%s", want, out)
+		}
+
+		reset(t, dst2Schema)
+		out = swoof(t, "-mask", good, "src", "dst2", "users")
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q\n%s", want, out)
 		}
 	})
 }

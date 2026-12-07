@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -54,6 +55,37 @@ func TestConnectionToDSN(t *testing.T) {
 				if !strings.Contains(got, sub) {
 					t.Errorf("connectionToDSN() = %q, want substring %q", got, sub)
 				}
+			}
+		})
+	}
+}
+
+func TestMaskPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	configDir := t.TempDir()
+	absolute := filepath.Join(t.TempDir(), "masks.yaml")
+
+	tests := []struct {
+		name string
+		path string
+		want string
+	}{
+		{name: "home", path: "~/work/masks.yaml", want: filepath.Join(home, "work", "masks.yaml")},
+		{name: "absolute", path: absolute, want: absolute},
+		{name: "relative", path: "masks.yaml", want: filepath.Join(configDir, "masks.yaml")},
+		{name: "relative nested", path: filepath.Join("repo", "masks.yaml"), want: filepath.Join(configDir, "repo", "masks.yaml")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := maskPath(configDir, tt.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tt.want {
+				t.Errorf("maskPath(%q) = %q, want %q", tt.path, got, tt.want)
 			}
 		})
 	}

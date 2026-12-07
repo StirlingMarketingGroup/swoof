@@ -107,7 +107,7 @@ var (
 var maskFile *string
 
 func init() {
-	(*flag.FlagSet)(root.FlagSet).Func("mask", "your mask `file`: for each table and column it names, the row select reads the file's SQL expression in place of the column, so the real value never leaves the source. A table written as \"no rows\" is copied with its definition and triggers and no rows", func(file string) error {
+	(*flag.FlagSet)(root.FlagSet).Func("mask", "your mask `file`: for each table and column it names, the row select reads the file's SQL expression in place of the column, so the real value never leaves the source. A table written as \"no rows\" is copied with its definition and triggers and no rows. A source connection can name the file, and -mask replaces that file for the run", func(file string) error {
 		if maskFile != nil {
 			return stderrors.New("give one mask file")
 		}
@@ -438,13 +438,29 @@ func main() {
 
 	// lookup connection information in the users config file
 	// for much easier and shorter (and probably safer) command usage
-	connections, _ := getConnections(*connectionsFile)
+	connections, err := getConnections(*connectionsFile)
+	// A run with DSNs needs no connections file. Any other error would drop
+	// the entries, and with them a source's mask file.
+	if err != nil && !stderrors.Is(err, os.ErrNotExist) {
+		fatalSetup("failed to read the connections file", "error", err, "connectionsFile", *connectionsFile)
+	}
+
+	// The flag's file, including an empty one, replaces the connection's.
+	// An empty -mask stops the run, so it must not fall through to the entry.
+	runMaskFile := maskFile
 
 	// resolve source connection name
 	if connections != nil {
 		if c, ok := connections[sourceDSN]; ok {
 			if c.DestOnly {
 				fatalSetup("source use is not allowed by config", "source", sourceDSN)
+			}
+			if runMaskFile == nil && c.Mask != "" {
+				file, err := maskPath(filepath.Dir(*connectionsFile), c.Mask)
+				if err != nil {
+					fatalSetup("failed to resolve the mask file", "error", err, "mask", c.Mask, "source", sourceFriendly)
+				}
+				runMaskFile = &file
 			}
 
 			sourceDSN = connectionToDSN(c)
@@ -454,7 +470,7 @@ func main() {
 	// Anchor the source session to UTC so SHOW CREATE TABLE emits timestamp
 	// defaults (e.g. TIMESTAMP's 2038-01-19 03:14:07.999999 max) in UTC rather
 	// than rendered into whatever tz the server defaulted to.
-	sourceDSN, err := ensureUTCSession(sourceDSN)
+	sourceDSN, err = ensureUTCSession(sourceDSN)
 	if err != nil {
 		fatalSetup("failed to apply UTC session tz to source DSN", "error", err)
 	}
@@ -498,11 +514,11 @@ func main() {
 	// Checked before any destination is opened, so a bad mask file stops the
 	// run with nothing touched.
 	var masks tableMasks
-	if maskFile != nil {
-		setupStatus("checking mask file...")
-		masks, err = getTableMasks(*maskFile, src)
+	if runMaskFile != nil {
+		setupStatus(fmt.Sprintf("checking mask file %q...", *runMaskFile))
+		masks, err = getTableMasks(*runMaskFile, src)
 		if err != nil {
-			fatalSetup("failed to get table masks", "error", err, "maskFile", *maskFile)
+			fatalSetup("failed to get table masks", "error", err, "maskFile", *runMaskFile)
 		}
 	}
 

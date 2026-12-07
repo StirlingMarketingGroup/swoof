@@ -9,7 +9,9 @@ the aliases file live in the per-user config directory resolved by Go's
 \fBos.UserConfigDir()\fR: \fB$XDG_CONFIG_HOME/swoof\fR (or \fB$HOME/.config/swoof\fR) on
 Linux, \fB$HOME/Library/Application Support/swoof\fR on macOS, and \fB%AppData%\\swoof\fR
 on Windows. Their locations can be overridden with the \fB-c\fR and \fB-a\fR flags
-respectively. The mask file has no default place and is named with \fB-mask\fR\&.
+respectively. The mask file has no default place. It is named with \fB-mask\fR,
+or with \fBmask\fR on a source connection. \fB-mask\fR replaces the connection's file
+for that run.
 
 .SH CONNECTIONS FILE
 \fBconnections.yaml\fR maps a short name to the details of a MySQL connection, so
@@ -45,6 +47,20 @@ it as a destination, guarding against accidental writes to, e.g., production.
 \fBdest_only\fR
 If true, the connection may only be used as a \fIdestination\fP\&.
 
+.TP
+\fBmask\fR
+Path of a mask file. Every run that reads from this connection applies the
+file. A path that starts with \fB~/\fR is read from the home folder. An absolute
+path is used as it is. Any other path is read from the folder that holds the
+connections file. \fB-mask\fR replaces this file for the run. A \fBmask\fR on an entry
+used as a destination is not read. A source given as a DSN has no entry, so
+only \fB-mask\fR gives that run a mask file.
+
+.PP
+swoof stops on a key it does not know and on a name or key written twice, so a
+mistyped key cannot go unseen. A file with more than one YAML document stops
+it too.
+
 .PP
 Example:
 
@@ -55,6 +71,7 @@ production:
   host: my-live.db:3307
   schema: cooldb
   source_only: true
+  mask: ~/work/masks.yaml
 localhost:
   user: root
   pass: correct horse battery staple
@@ -96,7 +113,8 @@ All:
 A mask file names columns to change as they leave the source, so the real value
 never reaches the destination. For each table and column it names, swoof
 selects the file's SQL expression in place of the column. A table written as
-\fBno rows\fR is copied with its definition and triggers and no rows.
+\fBno rows\fR is copied with its definition and triggers and no rows. A source
+connection can name the file with \fBmask\fR\&. \fB-mask\fR replaces that file for the run.
 
 .PP
 Example:
