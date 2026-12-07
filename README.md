@@ -192,7 +192,7 @@ localhost:
 
 You can also set `source_only` and `dest_only` per connection to make sure that accidental use of a source connection, like a production server, doesn't get written to by mistake.
 
-A source connection can name a mask file with `mask`. Every run that reads from that connection applies the file. A path that starts with `~/` is read from the home folder. An absolute path is used as it is. Any other path is read from the folder that holds the connections file. `-mask` replaces the connection's file for that run, and the connection's file is not read. A source given as a DSN has no entry, so only `-mask` gives that run a mask file. swoof stops on a key it does not know and on a name or key written twice, so a mistyped `mask` cannot go unseen. A file with more than one YAML document stops it too.
+A source connection can name a mask file with `mask`. Every run that reads from that connection applies the file. A path that starts with `~/` is read from the home folder. An absolute path is used as it is. Any other path is read from the folder that holds the connections file. `-mask` replaces the connection's file for that run, and the connection's file is not read. A `mask` on an entry used as a destination is not read. A source given as a DSN has no entry, so only `-mask` gives that run a mask file. swoof stops on a key it does not know and on a name or key written twice, so a mistyped `mask` cannot go unseen. A file with more than one YAML document stops it too.
 
 This file is located using Golangs `os.UserConfigDir()`.
 

@@ -111,13 +111,11 @@ func TestIntegrationMasks(t *testing.T) {
 	// The command runs as its own program, so this process's coverage never
 	// includes it. With -test.gocoverdir, the command is built with -cover and
 	// writes its coverage into that same folder, and one profile holds both.
-	coverDir := ""
-	if f := flag.Lookup("test.gocoverdir"); f != nil {
-		coverDir = f.Value.String()
-	}
+	coverDir := flag.Lookup("test.gocoverdir").Value.String()
 	buildArgs := []string{"build", "-buildvcs=false", "-o", bin}
 	if coverDir != "" {
-		buildArgs = append(buildArgs, "-cover", "-covermode=atomic")
+		// One folder holds one counter mode, so the command takes this process's.
+		buildArgs = append(buildArgs, "-cover", "-covermode="+testing.CoverMode())
 	}
 	if out, err := exec.Command("go", append(buildArgs, ".")...).CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)

@@ -63,6 +63,17 @@ func getConnections(file string) (connections map[string]connection, err error) 
 	decoder := yaml.NewDecoder(f)
 	decoder.SetStrict(true)
 	if err := decoder.Decode(&connections); err != nil && err != io.EOF {
+		// A type error quotes the value it could not read, and a `pass` line
+		// with the wrong indent makes that value a password. Keep the line
+		// number and drop the value.
+		var typeErr *yaml.TypeError
+		if errors.As(err, &typeErr) {
+			for i, problem := range typeErr.Errors {
+				if line, _, found := strings.Cut(problem, "cannot unmarshal"); found {
+					typeErr.Errors[i] = line + "not a connection entry"
+				}
+			}
+		}
 		return nil, err
 	}
 	// Decode reads one YAML document. The entries in a second one would not apply.

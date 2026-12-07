@@ -117,4 +117,14 @@ func TestGetConnections(t *testing.T) {
 	if _, err := getConnections(badSecond); err == nil || !strings.Contains(err.Error(), "yaml:") {
 		t.Errorf("a second document that is not YAML: error = %v, want its YAML error", err)
 	}
+
+	// With the wrong indent, `pass` reads as a connection whose value is the password.
+	outdented := filepath.Join(dir, "outdented.yaml")
+	if err := os.WriteFile(outdented, []byte("src:\n  user: root\npass: hunter2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := getConnections(outdented)
+	if err == nil || !strings.Contains(err.Error(), "line 3: not a connection entry") || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("a pass line with the wrong indent: error = %v, want its line and not its value", err)
+	}
 }

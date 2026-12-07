@@ -18,9 +18,9 @@ A pull request must not change an executable line that no test executes: 100% co
 
 Most of swoof runs in `main`, and the integration tests run the real command as a subprocess. So a plain `-coverprofile` misses those lines. Collect coverage from the tests and the command together:
 
-    export GOCOVERDIR=$(mktemp -d)
-    SWOOF_TEST_MYSQL_DSN='<dsn with no schema>' go test -cover -covermode=atomic ./... -args -test.gocoverdir="$GOCOVERDIR"
-    go tool covdata textfmt -i="$GOCOVERDIR" -o=coverage.txt
+    dir=$(mktemp -d)
+    SWOOF_TEST_MYSQL_DSN='<dsn with no schema>' go test -cover -covermode=atomic ./... -args -test.gocoverdir="$dir"
+    go tool covdata textfmt -i="$dir" -o=coverage.txt
 
 Before calling a change done, map every line the diff touches against `coverage.txt`, and add a test for each changed line it shows at count 0. CI builds the same profile and sends it to Codecov, whose report on the pull request shows the patch coverage.
 

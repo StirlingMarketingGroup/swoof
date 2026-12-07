@@ -35,12 +35,12 @@ jobs:
 
       - name: Run tests
         run: |
-          mkdir -p "$GOCOVERDIR"
-          go test -cover -covermode=atomic ./... -args -test.gocoverdir="$GOCOVERDIR"
-          go tool covdata textfmt -i="$GOCOVERDIR" -o=coverage.txt
+          mkdir -p "$COVERDIR"
+          go test -cover -covermode=atomic ./... -args -test.gocoverdir="$COVERDIR"
+          go tool covdata textfmt -i="$COVERDIR" -o=coverage.txt
         env:
           SWOOF_TEST_MYSQL_DSN: root:swoof@tcp(127.0.0.1:3306)/
-          GOCOVERDIR: ${{ runner.temp }}/covdata
+          COVERDIR: ${{ runner.temp }}/covdata
 
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v5
