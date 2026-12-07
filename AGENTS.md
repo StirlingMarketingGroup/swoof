@@ -1,7 +1,7 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-The CLI entry point lives in `main.go`, with shared import helpers in `aliases.go`, `connections.go`, and `util.go`. Precompiled releases and packaging metadata land in `dist/`; you usually do not edit these by hand. Example configs (`aliases-example.yaml`, `connections-example.yaml`) document expected keys for connection aliases. Visual assets (`swoof.gif`, `local-backup.png`) support the README and stay untouched unless you refresh documentation.
+The CLI entry point lives in `main.go`, with shared import helpers in `aliases.go`, `connections.go`, `masks.go`, and `util.go`. Precompiled releases and packaging metadata land in `dist/`; you usually do not edit these by hand. Example configs (`aliases-example.yaml`, `connections-example.yaml`, `masks-example.yaml`) document the expected keys of each file. Visual assets (`swoof.gif`, `local-backup.png`) support the README and stay untouched unless you refresh documentation.
 
 ## Build, Test, and Development Commands
 Use `go build ./...` to verify the project compiles across all packages. `go run . [flags] [source] [destination]` is the quickest way to exercise the CLI during development. Keep `go test ./...` green—while the suite is currently thin, this command should succeed even when no tests are defined. For container workflows, `docker build -t swoof .` produces a runnable image; pair it with `docker run --rm swoof ...` to mirror README usage.

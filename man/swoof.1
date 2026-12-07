@@ -41,9 +41,11 @@ Table arguments may be literal table names, glob-style patterns, or aliases
 defined in your aliases file.
 
 .PP
-The connection and alias file formats are documented in \fBswoof\fP(5).
+The connection, alias, and mask file formats are documented in \fBswoof\fP(5).
 
 .SH OPTIONS
+Flags go before the source. swoof stops when an argument after the source
+starts with \fB-\fR\&.
 .TP
 \fB-a\fR \fIfile\fP
 Your aliases file (default \fB$XDG_CONFIG_HOME/swoof/aliases.yaml\fR).
@@ -114,6 +116,12 @@ importing (default 10000).
 \fB-w\fR \fIclause\fP
 Optional WHERE clause used to filter rows from the source table, e.g.
 \fB-w "ID > 1000"\fR\&.
+
+.TP
+\fB-mask\fR \fIfile\fP
+For each table and column the file names, swoof selects the file's SQL
+expression in place of the column, so the real value never leaves the source.
+There is no default path. The file format is documented in \fBswoof\fP(5).
 
 .TP
 \fB-p\fR \fIprefix\fP

@@ -1,15 +1,15 @@
 .nh
 .TH swoof 5 "2026" swoof "File Formats"
 .SH NAME
-connections.yaml, aliases.yaml \- configuration files for swoof
+connections.yaml, aliases.yaml, masks.yaml \- configuration files for swoof
 
 .SH DESCRIPTION
-\fBswoof\fP(1) reads two optional YAML configuration files. Both live in the
-per-user config directory resolved by Go's \fBos.UserConfigDir()\fR:
-\fB$XDG_CONFIG_HOME/swoof\fR (or \fB$HOME/.config/swoof\fR) on Linux,
-\fB$HOME/Library/Application Support/swoof\fR on macOS, and \fB%AppData%\\swoof\fR on
-Windows. Their locations can be overridden with the \fB-c\fR and \fB-a\fR flags
-respectively.
+\fBswoof\fP(1) reads optional YAML configuration files. The connections file and
+the aliases file live in the per-user config directory resolved by Go's
+\fBos.UserConfigDir()\fR: \fB$XDG_CONFIG_HOME/swoof\fR (or \fB$HOME/.config/swoof\fR) on
+Linux, \fB$HOME/Library/Application Support/swoof\fR on macOS, and \fB%AppData%\\swoof\fR
+on Windows. Their locations can be overridden with the \fB-c\fR and \fB-a\fR flags
+respectively. The mask file has no default place and is named with \fB-mask\fR\&.
 
 .SH CONNECTIONS FILE
 \fBconnections.yaml\fR maps a short name to the details of a MySQL connection, so
@@ -91,6 +91,55 @@ All:
   - Products
   - Orders
 .EE
+
+.SH MASK FILE
+A mask file names columns to change as they leave the source, so the real value
+never reaches the destination. For each table and column it names, swoof
+selects the file's SQL expression in place of the column.
+
+.PP
+Example:
+
+.EX
+users:
+  Password: "if(`Password` is null, null, '')"
+orders:
+  Key: "unhex(sha2(concat('orders.Key', hex(`OrderID`)), 256))"
+companydetails:
+  Value: "if(`Name` regexp '(?i)(secret|secretkey|token|apikey|password)$', '', `Value`)"
+.EE
+
+.PP
+Run it like this:
+
+.EX
+swoof -all -mask masks.yaml production localhost
+.EE
+
+.IP \(bu 2
+The expression runs on the source, in the row select, under the column's own name. It can read the row's other columns. It must return a value of the column's type.
+.IP \(bu 2
+Write each expression as a quoted YAML string. To blank a column, write \fB"''"\fR\&. To set it to NULL, write \fB"null"\fR\&. A bare \fB\&''\fR or \fBnull\fR is an empty YAML value, and swoof stops on it.
+.IP \(bu 2
+swoof checks the whole file against the source before it opens a destination. The run stops when \fB-mask\fR is given twice or with no file name, or when the file is missing or empty, holds more than one YAML document, names a table or a column twice, names a table or a column the source does not have, names a generated column, or gives a column no expression. Names must match the source exactly, letter case included.
+.IP \(bu 2
+An entry for a table that this run does not copy changes nothing, so one file can serve every run.
+.IP \(bu 2
+It works with \fB-w\fR, \fB-insert-ignore\fR, \fB-all\fR and more than one destination. \fB-w\fR filters on the real values. \fB-n\fR and \fB-dry-run\fR copy no rows, so they run no expression.
+.IP \(bu 2
+\fB-insert-ignore\fR adds rows and changes none. A row the destination already holds keeps its values, so use a destination that was never filled without the mask file.
+.IP \(bu 2
+A mask changes row values only. swoof copies table definitions, triggers, views, functions and procedures as they are.
+.IP \(bu 2
+A mask covers the table it names. Another table that holds the same value needs its own entry.
+.IP \(bu 2
+\fB-v\fR prints the select with the expressions in it.
+.IP \(bu 2
+When a row count or a row select fails in a run with a mask file, swoof prints the MySQL error's number without its message, because the message can quote a row's real value. \fB-v\fR prints the select, so you can run it yourself.
+.IP \(bu 2
+A column with a unique key needs an expression that stays unique, such as one made from the row's ID.
+.IP \(bu 2
+The expression runs for every row, so a heavy one slows the read on the source.
 
 .SH SEE ALSO
 \fBswoof\fP(1)

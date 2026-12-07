@@ -272,12 +272,14 @@ func appendTable(src *mysql.Database, t string, tables *[]string) {
 func appendPatternTables(src *mysql.Database, pattern string, tables *[]string) {
 	likePattern := globToLike(pattern)
 
+	// The name is converted because a server with lower_case_table_names set
+	// refuses to compare an information_schema name with a query parameter.
 	var matched []string
 	err := src.Select(&matched, "select`table_name`"+
 		"from`information_schema`.`TABLES`"+
 		"where`table_schema`=database()"+
 		"and`table_type`='BASE TABLE'"+
-		"and`table_name`like @@Pattern"+
+		"and convert(`table_name`using utf8mb4)like @@Pattern"+
 		" order by`table_name`", 0, mysql.Params{
 		"Pattern": likePattern,
 	})
