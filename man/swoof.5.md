@@ -88,7 +88,8 @@ Example:
 
 A mask file names columns to change as they leave the source, so the real value
 never reaches the destination. For each table and column it names, swoof
-selects the file's SQL expression in place of the column.
+selects the file's SQL expression in place of the column. A table written as
+`no rows` is copied with its definition and triggers and no rows.
 
 Example:
 
@@ -98,18 +99,19 @@ Example:
       Key: "unhex(sha2(concat('orders.Key', hex(`OrderID`)), 256))"
     companydetails:
       Value: "if(`Name` regexp '(?i)(secret|secretkey|token|apikey|password)$', '', `Value`)"
+    secrets: no rows
 
 Run it like this:
 
     swoof -all -mask masks.yaml production localhost
 
 - The expression runs on the source, in the row select, under the column's own name. It can read the row's other columns. It must return a value of the column's type.
-- Write each expression as a quoted YAML string. To blank a column, write `"''"`. To set it to NULL, write `"null"`. A bare `''` or `null` is an empty YAML value, and swoof stops on it.
-- swoof checks the whole file against the source before it opens a destination. The run stops when `-mask` is given twice or with no file name, or when the file is missing or empty, holds more than one YAML document, names a table or a column twice, names a table or a column the source does not have, names a generated column, or gives a column no expression. Names must match the source exactly, letter case included.
+- Write each expression as a quoted YAML string. To blank a column, write `"''"`. To set it to NULL, write `"null"`. A bare `''` or `null` is an empty YAML value, and swoof stops on it. A table with nothing after it stops the run too.
+- swoof checks the whole file against the source before it opens a destination. The run stops when `-mask` is given twice or with no file name, or when the file is missing or empty, holds more than one YAML document, names a table or a column twice, names a table or a column the source does not have, names a generated column, gives a column no expression, or writes a table as anything other than a column list or `no rows`. Names must match the source exactly, letter case included.
 - An entry for a table that this run does not copy changes nothing, so one file can serve every run.
-- It works with `-w`, `-insert-ignore`, `-all` and more than one destination. `-w` filters on the real values. `-n` and `-dry-run` copy no rows, so they run no expression.
-- `-insert-ignore` adds rows and changes none. A row the destination already holds keeps its values, so use a destination that was never filled without the mask file.
-- A mask changes row values only. swoof copies table definitions, triggers, views, functions and procedures as they are.
+- It works with `-w`, `-insert-ignore`, `-all` and more than one destination. `-w` filters on the real values, and is not read for a `no rows` table. `-n` and `-dry-run` copy no rows, so they run no expression.
+- `-insert-ignore` adds rows and changes none. A row the destination already holds keeps its values, so use a destination that was never filled without the mask file. Nothing is inserted into a `no rows` table, and rows the destination already holds stay.
+- A column mask changes row values only. swoof copies table definitions, triggers, views, functions and procedures as they are.
 - A mask covers the table it names. Another table that holds the same value needs its own entry.
 - `-v` prints the select with the expressions in it.
 - When a row count or a row select fails in a run with a mask file, swoof prints the MySQL error's number without its message, because the message can quote a row's real value. `-v` prints the select, so you can run it yourself.

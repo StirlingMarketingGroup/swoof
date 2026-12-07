@@ -107,7 +107,7 @@ var (
 var maskFile *string
 
 func init() {
-	(*flag.FlagSet)(root.FlagSet).Func("mask", "your mask `file`: for each table and column it names, the row select reads the file's SQL expression in place of the column, so the real value never leaves the source", func(file string) error {
+	(*flag.FlagSet)(root.FlagSet).Func("mask", "your mask `file`: for each table and column it names, the row select reads the file's SQL expression in place of the column, so the real value never leaves the source. A table written as \"no rows\" is copied with its definition and triggers and no rows", func(file string) error {
 		if maskFile != nil {
 			return stderrors.New("give one mask file")
 		}
@@ -497,12 +497,12 @@ func main() {
 
 	// Checked before any destination is opened, so a bad mask file stops the
 	// run with nothing touched.
-	var masks columnMasks
+	var masks tableMasks
 	if maskFile != nil {
 		setupStatus("checking mask file...")
-		masks, err = getColumnMasks(*maskFile, src)
+		masks, err = getTableMasks(*maskFile, src)
 		if err != nil {
-			fatalSetup("failed to get column masks", "error", err, "maskFile", *maskFile)
+			fatalSetup("failed to get table masks", "error", err, "maskFile", *maskFile)
 		}
 	}
 
@@ -789,6 +789,7 @@ func main() {
 			// Safe to retry because the real table is only swapped in by the
 			// delayed finalization pass, which runs after the attempt succeeds.
 			runOnce := func(attempt int) (struct{}, error) {
+				copyRows := !*skipData && !masks[tableName].noRows
 				if attempt > 1 {
 					slog.Warn("retrying table import",
 						"tableName", tableName,
@@ -861,7 +862,7 @@ func main() {
 					if i != 0 {
 						columnsQuotedBld.WriteByte(',')
 					}
-					mask, masked := masks[tableName][c.ColumnName]
+					mask, masked := masks[tableName].columns[c.ColumnName]
 					if masked {
 						masksApplied++
 						// In parentheses so the file's text can only be one expression. The
@@ -946,8 +947,8 @@ func main() {
 					i++
 				}
 
-				// Synchronously collect the columns goroutine's result before any
-				// destination DDL runs — this is the fix for the close/ctx race.
+				// Collect the columns goroutine's result before any destination
+				// DDL runs, so a failed column select never reaches it.
 				if err := <-columnsErrCh; err != nil {
 					return struct{}{}, errors.Wrapf(err, "select columns for %q", tableName)
 				}
@@ -956,8 +957,8 @@ func main() {
 				// checked. A mask whose column is gone would copy the real value
 				// under the column's new name, so the table stops before any
 				// destination DDL.
-				if masksApplied != len(masks[tableName]) {
-					return struct{}{}, backoff.Permanent(errors.Errorf("table %q now has %d of the %d columns the mask file names", tableName, masksApplied, len(masks[tableName])))
+				if masksApplied != len(masks[tableName].columns) {
+					return struct{}{}, backoff.Permanent(errors.Errorf("table %q now has %d of the %d columns the mask file names", tableName, masksApplied, len(masks[tableName].columns)))
 				}
 
 				structType := reflect.Indirect(reflect.ValueOf(rowStruct.Build().New())).Type()
@@ -969,7 +970,7 @@ func main() {
 				g, ctx := errgroup.WithContext(context.Background())
 
 				var count int64
-				if !*skipData && !*skipCount {
+				if copyRows && !*skipCount {
 					countQ := "select count(*)`Count`from`" + tableName + "`"
 					if *whereClause != "" {
 						countQ += " where " + *whereClause + " "
@@ -1098,7 +1099,7 @@ func main() {
 					}
 				}
 
-				if !*skipData && !*dryRun {
+				if copyRows && !*dryRun {
 					insertPrefix := "insert into`" + tempTableName + "`"
 					if *insertIgnoreInto {
 						insertPrefix = "insert ignore into`" + tableName + "`"

@@ -121,7 +121,8 @@ Optional WHERE clause used to filter rows from the source table, e.g.
 \fB-mask\fR \fIfile\fP
 For each table and column the file names, swoof selects the file's SQL
 expression in place of the column, so the real value never leaves the source.
-There is no default path. The file format is documented in \fBswoof\fP(5).
+A table written as \fBno rows\fR is copied with its definition and triggers and
+no rows. There is no default path. The file format is documented in \fBswoof\fP(5).
 
 .TP
 \fB-p\fR \fIprefix\fP

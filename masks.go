@@ -13,15 +13,39 @@ import (
 	"gopkg.in/yaml.v2"
 )
 
-// columnMasks maps a table to its masked columns, and each masked column to
-// the SQL expression the row select reads in its place. The expression runs on
-// the source, so the column's real value never leaves it.
-type columnMasks map[string]map[string]string
+// tableMask is what the mask file says about one table. The zero value
+// changes nothing: every row is copied as it is.
+type tableMask struct {
+	// columns maps a masked column to the SQL expression the row select
+	// reads in its place. The expression runs on the source, so the
+	// column's real value never leaves it.
+	columns map[string]string
+	// noRows copies the table's definition and triggers and no rows.
+	noRows bool
+}
 
-// getColumnMasks reads the mask file and checks it against the source. A mask
+// tableMasks maps a table to its mask.
+type tableMasks map[string]tableMask
+
+// UnmarshalYAML accepts both a column list and the words "no rows". It reads
+// the words first, so a column list's own error, such as a column named
+// twice, is the one returned.
+func (m *tableMask) UnmarshalYAML(unmarshal func(interface{}) error) error {
+	var word string
+	if err := unmarshal(&word); err != nil {
+		return unmarshal(&m.columns)
+	}
+	if word != "no rows" {
+		return fmt.Errorf("a table is a column list or \"no rows\", not %q", word)
+	}
+	m.noRows = true
+	return nil
+}
+
+// getTableMasks reads the mask file and checks it against the source. A mask
 // that does not apply would copy the real value, so every entry that could not
 // apply is an error.
-func getColumnMasks(file string, src *mysql.Database) (columnMasks, error) {
+func getTableMasks(file string, src *mysql.Database) (tableMasks, error) {
 	f, err := os.Open(file)
 	if err != nil {
 		return nil, err
@@ -31,7 +55,7 @@ func getColumnMasks(file string, src *mysql.Database) (columnMasks, error) {
 	// Strict, so a table or a column named twice is an error instead of the last one winning.
 	decoder := yaml.NewDecoder(f)
 	decoder.SetStrict(true)
-	var masks columnMasks
+	var masks tableMasks
 	if err := decoder.Decode(&masks); err != nil && err != io.EOF {
 		return nil, err
 	}
@@ -76,15 +100,16 @@ func getColumnMasks(file string, src *mysql.Database) (columnMasks, error) {
 	}
 
 	var problems []string
-	for table, columns := range masks {
+	for table, mask := range masks {
 		if sourceColumns[table] == nil {
 			problems = append(problems, fmt.Sprintf("table %q does not exist on the source connection", table))
 			continue
 		}
-		if len(columns) == 0 {
+		// A table with nothing after it decodes to a zero tableMask, so it names no columns.
+		if !mask.noRows && len(mask.columns) == 0 {
 			problems = append(problems, fmt.Sprintf("table %q names no columns", table))
 		}
-		for column, expression := range columns {
+		for column, expression := range mask.columns {
 			isGenerated, ok := sourceColumns[table][column]
 			if !ok {
 				problems = append(problems, fmt.Sprintf("column %q does not exist on table %q", column, table))
@@ -109,7 +134,7 @@ func getColumnMasks(file string, src *mysql.Database) (columnMasks, error) {
 // print. In a run with masks, a MySQL error keeps its number and loses its
 // message, because the server's message can quote a row's real value. That
 // holds for every table: a -w clause can read a masked column of another one.
-func (m columnMasks) redact(err error) error {
+func (m tableMasks) redact(err error) error {
 	var mysqlErr *mysqldriver.MySQLError
 	if len(m) != 0 && errors.As(err, &mysqlErr) {
 		return &mysqldriver.MySQLError{Number: mysqlErr.Number, SQLState: mysqlErr.SQLState, Message: "message withheld, it can quote a masked value; -v prints the select"}
