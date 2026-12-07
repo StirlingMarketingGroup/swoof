@@ -17,10 +17,10 @@ import (
 	"gopkg.in/yaml.v2"
 )
 
-// TestIntegrationColumnMasks needs a real server. Set SWOOF_TEST_MYSQL_DSN to a
+// TestIntegrationMasks needs a real server. Set SWOOF_TEST_MYSQL_DSN to a
 // DSN with no schema, for a user that can create databases. It runs the real
 // command, because the copy lives in main.
-func TestIntegrationColumnMasks(t *testing.T) {
+func TestIntegrationMasks(t *testing.T) {
 	dsn := os.Getenv("SWOOF_TEST_MYSQL_DSN")
 	if dsn == "" {
 		t.Skip("SWOOF_TEST_MYSQL_DSN is not set")
@@ -97,6 +97,11 @@ func TestIntegrationColumnMasks(t *testing.T) {
 			"`id`int unsigned not null primary key,"+
 			"`Secret`varchar(32)not null)",
 		"insert into`"+srcSchema+"`.`elsewhere`(`id`,`Secret`)values(1,'hidden')",
+		"create table`"+srcSchema+"`.`secrets`("+
+			"`id`int unsigned not null primary key,"+
+			"`Secret`varchar(32)not null)",
+		"create trigger`"+srcSchema+"`.`secrets_bi`before insert on`"+srcSchema+"`.`secrets`for each row set new.`Secret`=new.`Secret`",
+		"insert into`"+srcSchema+"`.`secrets`(`id`,`Secret`)values(1,'alpha'),(2,'beta')",
 	)
 
 	// Built with no version stamp, so the command skips its update check.
@@ -211,6 +216,19 @@ func TestIntegrationColumnMasks(t *testing.T) {
 	users := func(t *testing.T, schema string) [][]string {
 		t.Helper()
 		return selectText(t, "select`id`,`Email`,`Password`,`Balance`,`Display`from`"+schema+"`.`users`order by`id`")
+	}
+	secrets := func(t *testing.T, schema string) [][]string {
+		t.Helper()
+		return selectText(t, "select`id`,`Secret`from`"+schema+"`.`secrets`order by`id`")
+	}
+	triggerCount := func(t *testing.T, schema, table string) int {
+		t.Helper()
+		var n int
+		q := "select count(*)from`information_schema`.`TRIGGERS`where`TRIGGER_SCHEMA`='" + schema + "'and`EVENT_OBJECT_TABLE`='" + table + "'"
+		if err := admin.QueryRow(q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
 	}
 	tableCount := func(t *testing.T, schema string) int {
 		t.Helper()
@@ -333,6 +351,62 @@ func TestIntegrationColumnMasks(t *testing.T) {
 		}
 	})
 
+	t.Run("no rows", func(t *testing.T) {
+		reset(t, dstSchema)
+		mask := writeMask(t, "users:\n  Password: \"if(`Password` is null, null, '')\"\n  Balance: \"0\"\nsecrets: no rows\n")
+		swoof(t, "-mask", mask, "src", "dst", "users", "secrets")
+		if got := users(t, dstSchema); !reflect.DeepEqual(got, maskedUsers) {
+			t.Fatalf("dst.users = %v\nwant %v", got, maskedUsers)
+		}
+		if got := secrets(t, dstSchema); len(got) != 0 {
+			t.Fatalf("dst.secrets = %v, want no rows", got)
+		}
+		if n := triggerCount(t, dstSchema, "secrets"); n != 1 {
+			t.Fatalf("dst.secrets has %d triggers, want 1", n)
+		}
+	})
+
+	t.Run("no rows with all", func(t *testing.T) {
+		reset(t, dstSchema)
+		mask := writeMask(t, goodMask+"secrets: no rows\n")
+		swoof(t, "-all", "-mask", mask, "src", "dst")
+		if got := secrets(t, dstSchema); len(got) != 0 {
+			t.Fatalf("dst.secrets = %v, want no rows", got)
+		}
+		if n := triggerCount(t, dstSchema, "secrets"); n != 1 {
+			t.Fatalf("dst.secrets has %d triggers, want 1", n)
+		}
+		if got := users(t, dstSchema); !reflect.DeepEqual(got, maskedUsers) {
+			t.Fatalf("dst.users = %v\nwant %v", got, maskedUsers)
+		}
+	})
+
+	t.Run("no rows insert ignore", func(t *testing.T) {
+		reset(t, dstSchema)
+		swoof(t, "-n", "src", "dst", "secrets")
+		run(t, "insert into`"+dstSchema+"`.`secrets`(`id`,`Secret`)values(9,'kept')")
+		mask := writeMask(t, "secrets: no rows\n")
+		swoof(t, "-insert-ignore", "-mask", mask, "src", "dst", "secrets")
+		want := [][]string{{"9", "kept"}}
+		if got := secrets(t, dstSchema); !reflect.DeepEqual(got, want) {
+			t.Fatalf("dst.secrets = %v\nwant %v", got, want)
+		}
+	})
+
+	t.Run("where is not read for no rows", func(t *testing.T) {
+		reset(t, dstSchema)
+		// Balance is a column of users. Reading this filter for secrets would stop the run.
+		mask := writeMask(t, "secrets: no rows\n")
+		swoof(t, "-w", "`Balance`>15", "-mask", mask, "src", "dst", "secrets", "users")
+		if got := secrets(t, dstSchema); len(got) != 0 {
+			t.Fatalf("dst.secrets = %v, want no rows", got)
+		}
+		want := [][]string{sourceUsers[1], sourceUsers[2]}
+		if got := users(t, dstSchema); !reflect.DeepEqual(got, want) {
+			t.Fatalf("dst.users = %v\nwant %v", got, want)
+		}
+	})
+
 	t.Run("n runs no expression", func(t *testing.T) {
 		reset(t, dstSchema)
 		notSQL := writeMask(t, "users:\n  Password: \"this is not sql(\"\n")
@@ -378,7 +452,7 @@ func TestIntegrationColumnMasks(t *testing.T) {
 			args     []string
 			contains string
 		}{
-			{"empty", []string{"-mask", "", "src", "dst", "users"}, "failed to get column masks"},
+			{"empty", []string{"-mask", "", "src", "dst", "users"}, "failed to get table masks"},
 			{"given twice", []string{"-mask", good, "-mask", good, "src", "dst", "users"}, "give one mask file"},
 			{"after the destination", []string{"-missing", "src", "dst", "-mask", good}, "flags go before the source"},
 		} {
@@ -471,6 +545,10 @@ func TestIntegrationColumnMasks(t *testing.T) {
 			{name: "second document", body: "users:\n  Email: \"''\"\n---\nusers:\n  Password: \"''\"\n", contains: []string{"more than one YAML document"}},
 			{name: "empty expression", body: "users:\n  Password: ''\n", contains: []string{"has no expression"}},
 			{name: "no columns", body: "users:\n", contains: []string{"names no columns"}},
+			{name: "not no rows", body: "users: norows\n", contains: []string{"norows", "no rows", "column list"}},
+			{name: "no rows unknown table", body: "missing: no rows\n", contains: []string{"missing", "does not exist on the source connection"}},
+			{name: "columns and no rows", body: "users:\n  Password: \"''\"\nusers: no rows\n", contains: []string{"already set in map"}},
+			{name: "empty column list", body: "secrets: {}\n", contains: []string{"names no columns"}},
 			{name: "with -n", flags: []string{"-n"}, body: "users:\n  Pasword: \"''\"\n", contains: []string{"does not exist on table"}},
 			{name: "with -dry-run", flags: []string{"-dry-run"}, body: "users:\n  Pasword: \"''\"\n", contains: []string{"does not exist on table"}},
 			{name: "with -diff", flags: []string{"-diff"}, body: "users:\n  Pasword: \"''\"\n", contains: []string{"does not exist on table"}},

@@ -7,3 +7,5 @@ orders:
   Key: "unhex(sha2(concat('orders.Key', hex(`OrderID`)), 256))"
 companydetails:
   Value: "if(`Name` regexp '(?i)(secret|secretkey|token|apikey|password)$', '', `Value`)"
+# secrets is copied with its definition and triggers and no rows.
+secrets: no rows

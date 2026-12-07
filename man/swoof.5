@@ -95,7 +95,8 @@ All:
 .SH MASK FILE
 A mask file names columns to change as they leave the source, so the real value
 never reaches the destination. For each table and column it names, swoof
-selects the file's SQL expression in place of the column.
+selects the file's SQL expression in place of the column. A table written as
+\fBno rows\fR is copied with its definition and triggers and no rows.
 
 .PP
 Example:
@@ -107,6 +108,7 @@ orders:
   Key: "unhex(sha2(concat('orders.Key', hex(`OrderID`)), 256))"
 companydetails:
   Value: "if(`Name` regexp '(?i)(secret|secretkey|token|apikey|password)$', '', `Value`)"
+secrets: no rows
 .EE
 
 .PP
@@ -119,17 +121,17 @@ swoof -all -mask masks.yaml production localhost
 .IP \(bu 2
 The expression runs on the source, in the row select, under the column's own name. It can read the row's other columns. It must return a value of the column's type.
 .IP \(bu 2
-Write each expression as a quoted YAML string. To blank a column, write \fB"''"\fR\&. To set it to NULL, write \fB"null"\fR\&. A bare \fB\&''\fR or \fBnull\fR is an empty YAML value, and swoof stops on it.
+Write each expression as a quoted YAML string. To blank a column, write \fB"''"\fR\&. To set it to NULL, write \fB"null"\fR\&. A bare \fB\&''\fR or \fBnull\fR is an empty YAML value, and swoof stops on it. A table with nothing after it stops the run too.
 .IP \(bu 2
-swoof checks the whole file against the source before it opens a destination. The run stops when \fB-mask\fR is given twice or with no file name, or when the file is missing or empty, holds more than one YAML document, names a table or a column twice, names a table or a column the source does not have, names a generated column, or gives a column no expression. Names must match the source exactly, letter case included.
+swoof checks the whole file against the source before it opens a destination. The run stops when \fB-mask\fR is given twice or with no file name, or when the file is missing or empty, holds more than one YAML document, names a table or a column twice, names a table or a column the source does not have, names a generated column, gives a column no expression, or writes a table as anything other than a column list or \fBno rows\fR\&. Names must match the source exactly, letter case included.
 .IP \(bu 2
 An entry for a table that this run does not copy changes nothing, so one file can serve every run.
 .IP \(bu 2
-It works with \fB-w\fR, \fB-insert-ignore\fR, \fB-all\fR and more than one destination. \fB-w\fR filters on the real values. \fB-n\fR and \fB-dry-run\fR copy no rows, so they run no expression.
+It works with \fB-w\fR, \fB-insert-ignore\fR, \fB-all\fR and more than one destination. \fB-w\fR filters on the real values, and is not read for a \fBno rows\fR table. \fB-n\fR and \fB-dry-run\fR copy no rows, so they run no expression.
 .IP \(bu 2
-\fB-insert-ignore\fR adds rows and changes none. A row the destination already holds keeps its values, so use a destination that was never filled without the mask file.
+\fB-insert-ignore\fR adds rows and changes none. A row the destination already holds keeps its values, so use a destination that was never filled without the mask file. Nothing is inserted into a \fBno rows\fR table, and rows the destination already holds stay.
 .IP \(bu 2
-A mask changes row values only. swoof copies table definitions, triggers, views, functions and procedures as they are.
+A column mask changes row values only. swoof copies table definitions, triggers, views, functions and procedures as they are.
 .IP \(bu 2
 A mask covers the table it names. Another table that holds the same value needs its own entry.
 .IP \(bu 2
