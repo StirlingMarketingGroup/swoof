@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -88,5 +90,31 @@ func TestMaskPath(t *testing.T) {
 				t.Errorf("maskPath(%q) = %q, want %q", tt.path, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestMaskPathNoHome(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+
+	_, err := maskPath(t.TempDir(), "~/masks.yaml")
+	if err == nil {
+		t.Fatal("maskPath with an empty home returned no error")
+	}
+}
+
+func TestGetConnections(t *testing.T) {
+	dir := t.TempDir()
+	badSecond := filepath.Join(dir, "bad.yaml")
+	// The second document is not YAML, so its decode returns its own error.
+	if err := os.WriteFile(badSecond, []byte("src:\n  schema: db\n---\n[\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := getConnections(filepath.Join(dir, "missing.yaml")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a missing file: error = %v, want %v", err, os.ErrNotExist)
+	}
+	if _, err := getConnections(badSecond); err == nil || !strings.Contains(err.Error(), "yaml:") {
+		t.Errorf("a second document that is not YAML: error = %v, want its YAML error", err)
 	}
 }

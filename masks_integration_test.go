@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"database/sql"
 	"encoding/hex"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -107,7 +108,18 @@ func TestIntegrationMasks(t *testing.T) {
 
 	// Built with no version stamp, so the command skips its update check.
 	bin := filepath.Join(t.TempDir(), "swoof")
-	if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".").CombinedOutput(); err != nil {
+	// The command runs as its own program, so this process's coverage never
+	// includes it. With -test.gocoverdir, the command is built with -cover and
+	// writes its coverage into that same folder, and one profile holds both.
+	coverDir := ""
+	if f := flag.Lookup("test.gocoverdir"); f != nil {
+		coverDir = f.Value.String()
+	}
+	buildArgs := []string{"build", "-buildvcs=false", "-o", bin}
+	if coverDir != "" {
+		buildArgs = append(buildArgs, "-cover", "-covermode=atomic")
+	}
+	if out, err := exec.Command("go", append(buildArgs, ".")...).CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 
@@ -148,7 +160,7 @@ func TestIntegrationMasks(t *testing.T) {
 	home := t.TempDir()
 	command := func(args ...string) *exec.Cmd {
 		cmd := exec.Command(bin, append([]string{"-c", connectionsFile}, args...)...)
-		cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home, "XDG_CACHE_HOME="+home)
+		cmd.Env = append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home, "XDG_CACHE_HOME="+home, "GOCOVERDIR="+coverDir)
 		return cmd
 	}
 	// swoof runs the command, which must succeed, and returns its output.
@@ -674,6 +686,28 @@ func TestIntegrationMasks(t *testing.T) {
 		}
 		if got := users(t, dstSchema); !reflect.DeepEqual(got, maskedUsers) {
 			t.Fatalf("dst.users = %v\nwant %v", got, maskedUsers)
+		}
+	})
+
+	t.Run("a home path with no home folder stops the run", func(t *testing.T) {
+		reset(t, dstSchema)
+		file := writeConnections(t, t.TempDir(), map[string]connection{
+			"src": conn(srcSchema, "~/masks.yaml"),
+			"dst": conn(dstSchema, ""),
+		})
+		cmd := command("-c", file, "src", "dst", "users")
+		cmd.Env = append(cmd.Env, "HOME=", "USERPROFILE=")
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("swoof: expected a non-zero exit\n%s", out)
+		}
+		for _, want := range []string{"failed to resolve the mask file", "~/masks.yaml"} {
+			if !strings.Contains(string(out), want) {
+				t.Errorf("output missing %q\n%s", want, out)
+			}
+		}
+		if n := tableCount(t, dstSchema); n != 0 {
+			t.Fatalf("dst has %d tables", n)
 		}
 	})
 
