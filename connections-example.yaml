@@ -17,6 +17,8 @@ production:
   host: my-live.db:3307
   schema: cooldb
   source_only: true
+  # Applied to every run from this connection. -mask replaces it for one run.
+  mask: ~/work/masks.yaml
 localhost:
   user: root
   pass: correct horse battery staple

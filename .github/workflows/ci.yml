@@ -34,9 +34,13 @@ jobs:
           go-version-file: go.mod
 
       - name: Run tests
-        run: go test -coverprofile=coverage.txt ./...
+        run: |
+          mkdir -p "$COVERDIR"
+          go test -cover -covermode=atomic ./... -args -test.gocoverdir="$COVERDIR"
+          go tool covdata textfmt -i="$COVERDIR" -o=coverage.txt
         env:
           SWOOF_TEST_MYSQL_DSN: root:swoof@tcp(127.0.0.1:3306)/
+          COVERDIR: ${{ runner.temp }}/covdata
 
       - name: Upload coverage reports to Codecov
         uses: codecov/codecov-action@v5

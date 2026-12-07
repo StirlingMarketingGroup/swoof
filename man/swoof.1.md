@@ -104,7 +104,9 @@ importing (default 10000).
 : For each table and column the file names, swoof selects the file's SQL
 expression in place of the column, so the real value never leaves the source.
 A table written as `no rows` is copied with its definition and triggers and
-no rows. There is no default path. The file format is documented in **swoof**(5).
+no rows. There is no default path. A source connection can name the file, and
+`-mask` replaces that file for the run. The file format is documented in
+**swoof**(5).
 
 `-p` *prefix*
 : Prefix of the temp table used for initial creation before the swap and drop

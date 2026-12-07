@@ -1,8 +1,11 @@
 package main
 
 import (
+	"io"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
 
 	mysql "github.com/StirlingMarketingGroup/cool-mysql"
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -19,6 +22,28 @@ type connection struct {
 
 	SourceOnly bool `yaml:"source_only"`
 	DestOnly   bool `yaml:"dest_only"`
+
+	// Mask names the mask file of every run that reads from this connection.
+	// It is not read when the entry is a destination.
+	Mask string `yaml:"mask"`
+}
+
+// maskPath resolves the path a connection's mask key names.
+// A path that starts with ~/ is read from the home folder.
+// An absolute path is used as it is.
+// Any other path is read from dir, the folder that holds the connections file.
+func maskPath(dir, path string) (string, error) {
+	if rest, ok := strings.CutPrefix(path, "~/"); ok {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(home, rest), nil
+	}
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	return filepath.Join(dir, path), nil
 }
 
 // getConnections returns our connection map that's
@@ -26,16 +51,39 @@ type connection struct {
 // makes calls to swoof much shorter and much easier
 // and even a little safer potentially
 func getConnections(file string) (connections map[string]connection, err error) {
-	y, err := os.ReadFile(file)
+	f, err := os.Open(file)
 	if err != nil {
 		return nil, err
 	}
-	err = yaml.Unmarshal(y, &connections)
-	if err != nil {
+	defer f.Close()
+
+	// Strict, so a mistyped key or a name written twice is an error. A
+	// dropped `mask` key would copy every real value with no sign that
+	// anything was wrong.
+	decoder := yaml.NewDecoder(f)
+	decoder.SetStrict(true)
+	if err := decoder.Decode(&connections); err != nil && err != io.EOF {
+		// A type error quotes the value it could not read, and a `pass` line
+		// with the wrong indent makes that value a password. Keep the line
+		// number and drop the value.
+		var typeErr *yaml.TypeError
+		if errors.As(err, &typeErr) {
+			for i, problem := range typeErr.Errors {
+				if line, _, found := strings.Cut(problem, "cannot unmarshal"); found {
+					typeErr.Errors[i] = line + "not a connection entry"
+				}
+			}
+		}
+		return nil, err
+	}
+	// Decode reads one YAML document. The entries in a second one would not apply.
+	if err := decoder.Decode(new(any)); err == nil {
+		return nil, errors.New("the file holds more than one YAML document")
+	} else if err != io.EOF {
 		return nil, err
 	}
 
-	return
+	return connections, nil
 }
 
 // connectionToDSN converts our own connection structs to the

@@ -12,7 +12,9 @@ the aliases file live in the per-user config directory resolved by Go's
 `os.UserConfigDir()`: `$XDG_CONFIG_HOME/swoof` (or `$HOME/.config/swoof`) on
 Linux, `$HOME/Library/Application Support/swoof` on macOS, and `%AppData%\swoof`
 on Windows. Their locations can be overridden with the `-c` and `-a` flags
-respectively. The mask file has no default place and is named with `-mask`.
+respectively. The mask file has no default place. It is named with `-mask`,
+or with `mask` on a source connection. `-mask` replaces the connection's file
+for that run.
 
 ## CONNECTIONS FILE
 
@@ -43,6 +45,18 @@ it as a destination, guarding against accidental writes to, e.g., production.
 `dest_only`
 : If true, the connection may only be used as a *destination*.
 
+`mask`
+: Path of a mask file. Every run that reads from this connection applies the
+file. A path that starts with `~/` is read from the home folder. An absolute
+path is used as it is. Any other path is read from the folder that holds the
+connections file. `-mask` replaces this file for the run. A `mask` on an entry
+used as a destination is not read. A source given as a DSN has no entry, so
+only `-mask` gives that run a mask file.
+
+swoof stops on a key it does not know and on a name or key written twice, so a
+mistyped key cannot go unseen. A file with more than one YAML document stops
+it too.
+
 Example:
 
     production:
@@ -51,6 +65,7 @@ Example:
       host: my-live.db:3307
       schema: cooldb
       source_only: true
+      mask: ~/work/masks.yaml
     localhost:
       user: root
       pass: correct horse battery staple
@@ -89,7 +104,8 @@ Example:
 A mask file names columns to change as they leave the source, so the real value
 never reaches the destination. For each table and column it names, swoof
 selects the file's SQL expression in place of the column. A table written as
-`no rows` is copied with its definition and triggers and no rows.
+`no rows` is copied with its definition and triggers and no rows. A source
+connection can name the file with `mask`. `-mask` replaces that file for the run.
 
 Example:
 

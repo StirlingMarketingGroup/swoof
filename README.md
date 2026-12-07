@@ -164,7 +164,7 @@ Flags go before the source. swoof stops when an argument after the source starts
     max concurrent tables at the same time (default 4)
 - `-v` writes all queries to stdout (default false)
 - `-w` optional WHERE clause to filter rows from the source (e.g. `-w "Created > '2025-01-01'"`)
-- `-mask` your mask file. For each table and column it names, swoof selects the file's SQL expression in place of the column, so the real value never leaves the source. A table written as `no rows` is copied with its definition and triggers and no rows (no default, more info below)
+- `-mask` your mask file. For each table and column it names, swoof selects the file's SQL expression in place of the column, so the real value never leaves the source. A table written as `no rows` is copied with its definition and triggers and no rows. A source connection can name the file, and `-mask` replaces that file for the run (no default, more info below)
 - `-no-progress` disables the progress bar (default false)
 - `-skip-count` skips the count query that is used to determine the number of rows in the table. This is useful when the table is very large and the count query is slow. (default false)
 
@@ -179,6 +179,7 @@ production:
   host: my-live.db:3307
   schema: cooldb
   source_only: true
+  mask: ~/work/masks.yaml
 localhost:
   user: root
   pass: correct horse battery staple
@@ -190,6 +191,8 @@ localhost:
 ```
 
 You can also set `source_only` and `dest_only` per connection to make sure that accidental use of a source connection, like a production server, doesn't get written to by mistake.
+
+A source connection can name a mask file with `mask`. Every run that reads from that connection applies the file. A path that starts with `~/` is read from the home folder. An absolute path is used as it is. Any other path is read from the folder that holds the connections file. `-mask` replaces the connection's file for that run, and the connection's file is not read. A `mask` on an entry used as a destination is not read. A source given as a DSN has no entry, so only `-mask` gives that run a mask file. swoof stops on a key it does not know and on a name or key written twice, so a mistyped `mask` cannot go unseen. A file with more than one YAML document stops it too.
 
 This file is located using Golangs `os.UserConfigDir()`.
 
@@ -223,7 +226,7 @@ Also, Aliases can use other aliases which resolve until all of the aliases becom
 
 ### Masking columns
 
-Use a mask file when the destination is less trusted than the source. For each table and column the file names, swoof selects the file's SQL expression in place of the column, so the real value never leaves the source. A table written as `no rows` is copied with its definition and triggers and no rows.
+Use a mask file when the destination is less trusted than the source. For each table and column the file names, swoof selects the file's SQL expression in place of the column, so the real value never leaves the source. A table written as `no rows` is copied with its definition and triggers and no rows. A source connection can name the file. `-mask` replaces that file for the run.
 
 ```yaml
 users:
